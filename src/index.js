@@ -259,7 +259,15 @@ const RPC = {
       items.push({ id: pr.id, nama: pr.nama, satuan: sat, isi, harga, qty, berat: pr.berat_gram * isi });
       sub += harga * qty; berat += pr.berat_gram * isi * qty;
     }
-    const ongkir = Math.max(parseInt(p_kirim.ongkir || 0, 10) || 0, 0);
+    let ongkir = Math.max(parseInt(p_kirim.ongkir || 0, 10) || 0, 0);
+    // GoSend: ongkir dihitung ulang di server dari titik lokasi penerima
+    const gosend = p_kirim.kurir === 'gosend';
+    let gs = null;
+    if (gosend) {
+      gs = await hitungGosend(env, p_kirim.lat, p_kirim.lng, berat);
+      if (!gs.ok) throw new HttpError(gs.error || 'Ongkir GoSend gagal dihitung');
+      ongkir = gs.ongkir;
+    }
 
     // tukar poin jadi potongan harga: 1 poin = Rp1, minimal belanja, semua poin dipakai
     let poin = 0;
@@ -275,12 +283,13 @@ const RPC = {
     const tg = tglJakarta();
     stmts.push(env.DB.prepare(`INSERT INTO orders (kode, member_id, items, subtotal, berat_gram, layanan, ongkir, etd, total,
         penerima_nama, penerima_hp, penerima_alamat, penerima_kota, penerima_kecamatan, penerima_kodepos, tujuan_id, catatan,
-        metode_bayar, dp_persen, dp_nominal, poin_dipakai, potongan_poin)
-      VALUES (${K}, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?)`).bind(tg, u.id, JSON.stringify(items), sub, berat,
-      String(p_kirim.layanan || 'EZ'), ongkir, String(p_kirim.etd || ''), total,
+        metode_bayar, dp_persen, dp_nominal, poin_dipakai, potongan_poin, kurir, penerima_lat, penerima_lng, jarak_km)
+      VALUES (${K}, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?, ?,?,?,?)`).bind(tg, u.id, JSON.stringify(items), sub, berat,
+      gosend ? 'Instant' : String(p_kirim.layanan || 'EZ'), ongkir, gosend ? 'Hari ini' : String(p_kirim.etd || ''), total,
       String(p_kirim.nama || ''), String(p_kirim.hp || ''), String(p_kirim.alamat || ''), String(p_kirim.kota || ''),
       String(p_kirim.kecamatan || ''), String(p_kirim.kodepos || ''), String(p_kirim.tujuan_id || ''), String(p_kirim.catatan || ''),
-      metode, dp, dpNominal, poin, poin));
+      metode, dp, dpNominal, poin, poin, gosend ? 'GoSend' : 'J&T',
+      gosend ? parseFloat(p_kirim.lat) : null, gosend ? parseFloat(p_kirim.lng) : null, gosend ? gs.jarak_km : null));
     if (poin > 0) {
       stmts.push(env.DB.prepare('UPDATE profiles SET poin = poin - ? WHERE id = ?').bind(poin, u.id));
       stmts.push(env.DB.prepare(`INSERT INTO point_logs (member_id, delta, saldo_akhir, keterangan, oleh)
@@ -472,7 +481,38 @@ async function apiOngkir(req, env) {
     const { r, d } = x;
     return { ok: r.ok && !!d?.data, data: d?.data || null, error: r.ok ? null : d?.meta?.message || `HTTP ${r.status}` };
   }
+  if (body.action === 'gosend') return await hitungGosend(env, body.lat, body.lng, body.weight);
   return { ok: false, error: 'action tidak dikenal' };
+}
+
+// ---------------------------------------------------------------- GoSend Instant (tarif per jarak)
+// tarif = minimum (s.d. gosend_km_min) + per km s.d. gosend_km_jauh + per km jauh sesudahnya
+async function hitungGosend(env, lat, lng, weight) {
+  const S = {}; (await env.DB.prepare(`SELECT key, value FROM settings WHERE key LIKE 'gosend_%' OR key IN ('toko_lat','toko_lng')`).all()).results.forEach(r => S[r.key] = r.value);
+  const n = (k, d) => { const v = parseFloat(S[k]); return isFinite(v) && v >= 0 ? v : d; };
+  if (S.gosend_aktif === '0') return { ok: false, error: 'GoSend sedang tidak aktif' };
+  const la1 = parseFloat(S.toko_lat), lo1 = parseFloat(S.toko_lng), la2 = parseFloat(lat), lo2 = parseFloat(lng);
+  if (!isFinite(la1) || !isFinite(lo1)) return { ok: false, error: 'Titik koordinat toko belum diisi admin' };
+  if (!isFinite(la2) || !isFinite(lo2) || Math.abs(la2) > 90 || Math.abs(lo2) > 180) return { ok: false, error: 'Titik lokasi penerima belum diisi' };
+  const maksKg = n('gosend_maks_kg', 20);
+  if ((parseFloat(weight) || 0) > maksKg * 1000) return { ok: false, error: `Berat melebihi batas GoSend (maks. ${maksKg} kg)` };
+  // jarak jalan (OSRM); bila gagal pakai garis lurus × 1,3
+  let km = null, sumber = 'rute';
+  try {
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${lo1},${la1};${lo2},${la2}?overview=false`, { cf: { cacheTtl: 86400 }, signal: AbortSignal.timeout(6000) });
+    const d = await r.json(); if (d.code === 'Ok' && d.routes?.[0]) km = d.routes[0].distance / 1000;
+  } catch {}
+  if (km === null) {
+    const rad = x => x * Math.PI / 180, dLa = rad(la2 - la1), dLo = rad(lo2 - lo1);
+    const a = Math.sin(dLa / 2) ** 2 + Math.cos(rad(la1)) * Math.cos(rad(la2)) * Math.sin(dLo / 2) ** 2;
+    km = 6371 * 2 * Math.asin(Math.sqrt(a)) * 1.3; sumber = 'perkiraan';
+  }
+  km = Math.max(Math.round(km * 10) / 10, 0.1);
+  const maksKm = n('gosend_maks_km', 40);
+  if (km > maksKm) return { ok: false, jarak_km: km, error: `Jarak ${km.toLocaleString('id-ID')} km melebihi jangkauan GoSend (maks. ${maksKm} km)` };
+  const kmBulat = Math.ceil(km), kmMin = n('gosend_km_min', 8), kmJauh = n('gosend_km_jauh', 20);
+  const biaya = n('gosend_min', 15000) + Math.max(Math.min(kmBulat, kmJauh) - kmMin, 0) * n('gosend_per_km', 2500) + Math.max(kmBulat - Math.max(kmJauh, kmMin), 0) * n('gosend_per_km_jauh', 3000);
+  return { ok: true, jarak_km: km, sumber, ongkir: Math.ceil(biaya / 500) * 500 };
 }
 
 // ---------------------------------------------------------------- file (foto / video) di KV
