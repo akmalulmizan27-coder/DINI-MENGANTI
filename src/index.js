@@ -229,7 +229,32 @@ const wajibAdmin = u => { if (!u?.admin) throw new HttpError('Hanya admin', 403)
 const setting = async (env, k) => (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(k).first())?.value ?? null;
 const tglJakarta = () => { const d = new Date(Date.now() + 7 * 3600e3); return d.toISOString().slice(2, 10).replace(/-/g, ''); };
 
+// ---------------------------------------------------------------- cadangan harian ke Supabase (web tetap di D1)
+// Supabase hanya menerima salinan → kuota egress Supabase hampir tidak terpakai
+const TABEL_BACKUP = { auth_users: 'id', profiles: 'id', products: 'id', orders: 'id', point_logs: 'id', rewards: 'id', redemptions: 'id',
+  tarif_manual: 'id', settings: 'key', popups: 'id', counters: 'name', proses_sekali: 'ref' };
+async function backupSupabase(env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON) return { ok: false, error: 'SUPABASE_URL / SUPABASE_ANON belum diset' };
+  let token = await env.FILES.get('__backup_token');   // dibuat sekali oleh Worker, tidak pernah ditampilkan
+  if (!token) { token = b64url(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))); await env.FILES.put('__backup_token', token); }
+  const hasil = [], mulai = now();
+  for (const [t, pk] of Object.entries(TABEL_BACKUP)) {
+    const rows = (await env.DB.prepare(`SELECT * FROM ${t}`).all()).results;
+    const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/dini_backup`, { method: 'POST',
+      headers: { apikey: env.SUPABASE_ANON, Authorization: `Bearer ${env.SUPABASE_ANON}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_token: token, p_tabel: t, p_pk: pk, p_rows: rows }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = { ok: false, at: mulai, tabel: t, error: d.message || `HTTP ${r.status}` }; await env.FILES.put('__backup_terakhir', JSON.stringify(e)); return e; }
+    hasil.push({ tabel: t, baris: rows.length });
+  }
+  const ok = { ok: true, at: mulai, tabel: hasil };
+  await env.FILES.put('__backup_terakhir', JSON.stringify(ok));
+  return ok;
+}
+
 const RPC = {
+  async backup_supabase(env, u) { wajibAdmin(u); return await backupSupabase(env); },
+  async backup_status(env, u) { wajibAdmin(u); return JSON.parse(await env.FILES.get('__backup_terakhir') || 'null'); },
   async create_order(env, u, { p_items, p_kirim = {} }) {
     wajibLogin(u);
     if (!Array.isArray(p_items) || !p_items.length) throw new HttpError('Keranjang kosong');
@@ -624,4 +649,6 @@ export default {
       return err(pesanD1(e), 400);
     }
   },
+  // cron (wrangler.toml [triggers]) → cadangan harian ke Supabase
+  async scheduled(ev, env, ctx) { ctx.waitUntil(backupSupabase(env).then(r => { if (!r.ok) console.error('backup gagal', r); })); },
 };

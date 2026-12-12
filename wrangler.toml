@@ -2,6 +2,7 @@
 name = "dini-menganti"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
+keep_vars = true   # variabel yang diisi di dashboard tidak ditimpa saat deploy
 
 # file web dilayani dari folder public/; /api/*, /files/* dan assetlinks diproses Worker dulu
 [assets]
@@ -18,6 +19,14 @@ database_id = "569d61bc-4cbd-456b-b230-99333f62be0a"
 [[kv_namespaces]]
 binding = "FILES"
 id = "245c1db39e874b3e99c3137cbd8a0dc1"
+
+# cadangan otomatis tiap hari 02.00 WIB ke Supabase (schema backup_dini) — web tetap memakai D1
+[triggers]
+crons = ["0 19 * * *"]
+
+[vars]
+SUPABASE_URL = "https://xkwaudqodbcwjfdhrunu.supabase.co"
+SUPABASE_ANON = "sb_publishable_cVpGcGWXl_8fKrDLxDFlGg_vQ53qLhx"   # kunci publik; hanya bisa memanggil fungsi dini_backup bertoken
 
 [observability]
 enabled = true
