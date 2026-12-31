@@ -15,6 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Warung Dini">
 <script src="d1-client.js?v=3"></script>
+<script src="qris-dinamis.js?v=1"></script>
 <style>
 :root{color-scheme:only light;--pri:#ee4d2d;--pri-d:#d73211;--pri-l:#fff4f1;--bg:#f5f5f5;--card:#fff;--tx:#222;--mut:#757575;--bd:#e8e8e8;--ok:#26aa99;--warn:#f69113;--err:#e02c2c;--r:4px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -725,19 +726,40 @@ function bayarQris(o){
     <div class="mut">Pesanan <b>${esc(o.kode)}</b></div>
     <div style="margin:10px 0 4px" class="mut">${jenisTagihan(o)} yang harus dibayar</div>
     <div style="font-size:26px;font-weight:800;color:var(--pri)">${rp(tagihan(o))}</div>${infoDp(o)}
-    <img src="${esc(qrisUrl())}" alt="QRIS ${esc(S.settings.nama_toko||'')}" style="width:100%;max-width:340px;margin:12px auto;display:block;border-radius:8px;border:1px solid var(--bd)">
+    <div id="qrisInfo" class="mut" style="margin-top:8px">Menyiapkan QRIS…</div>
+    <img id="qrisImg" alt="QRIS ${esc(S.settings.nama_toko||'')}" style="display:none;width:100%;max-width:340px;margin:12px auto;border-radius:8px;border:1px solid var(--bd)">
+    <button class="btn g sm" id="qrisBiasa" style="display:none;margin:0 auto 10px" onclick="pakaiQrisBiasa()">QR ditolak / tidak terbaca? Pakai QRIS biasa</button>
     <ol class="mut" style="text-align:left;font-size:12.5px;padding-left:18px;margin:4px 0 12px">
       <li>Scan QRIS di atas pakai m-banking / e-wallet (GoPay, OVO, DANA, ShopeePay, dll.), atau <b>download</b> lalu upload dari galeri.</li>
-      <li>Masukkan nominal <b>${rp(tagihan(o))}</b> persis.</li>
+      <li id="qrisNominal">Pastikan nominal <b>${rp(tagihan(o))}</b> persis.</li>
       <li>Kirim bukti bayar ke WhatsApp toko agar pesanan segera diproses.</li></ol>
     <button class="btn blk" onclick="downloadQris()">⬇ Download QRIS</button>
     <a class="btn wa blk" style="display:block;margin-top:8px" target="_blank" href="${waLink(o, true)}">Kirim Bukti Bayar ke WhatsApp</a>
     <button class="btn g blk" style="margin-top:8px" onclick="closeModal()">Tutup</button></div>`);
+  siapkanQris(o);
+}
+// QRIS dinamis: nominal tagihan diisikan ke QR. Bila gagal, otomatis kembali ke gambar QRIS biasa.
+let QRIS_DIN = null, QRIS_NO = 0;
+async function siapkanQris(o){
+  const no = ++QRIS_NO, n = Number(tagihan(o)); QRIS_DIN = null;
+  try {
+    const q = await QrisToko.buat(qrisUrl(), n);
+    if (no !== QRIS_NO || !$('#qrisImg')) return;
+    QRIS_DIN = q; $('#qrisImg').src = q.gambar; $('#qrisImg').style.display = 'block'; $('#qrisBiasa').style.display = 'block';
+    $('#qrisInfo').innerHTML = `Nominal sudah terisi otomatis. Pastikan nama penerima <b>${esc(q.merchant)}</b>.`;
+    $('#qrisNominal').innerHTML = `Pastikan nominal yang muncul <b>${rp(n)}</b>, lalu bayar.`;
+  } catch (e) { console.warn('QRIS dinamis gagal, pakai QRIS biasa:', e); if (no === QRIS_NO) pakaiQrisBiasa(n); }
+}
+function pakaiQrisBiasa(n = QRIS_DIN?.nominal){
+  if (!$('#qrisImg')) return;
+  QRIS_DIN = null; $('#qrisImg').src = qrisUrl(); $('#qrisImg').style.display = 'block'; $('#qrisBiasa').style.display = 'none';
+  $('#qrisInfo').textContent = 'QRIS biasa: nominal diketik sendiri.';
+  $('#qrisNominal').innerHTML = `Masukkan nominal <b>${rp(n)}</b> persis.`;
 }
 async function downloadQris(){
-  const nama = `QRIS-${(S.settings.nama_toko||'toko').replace(/\W+/g,'-')}.jpg`;
+  const nama = `QRIS-${(S.settings.nama_toko||'toko').replace(/\W+/g,'-')}${QRIS_DIN ? `-${QRIS_DIN.nominal}.png` : '.jpg'}`;
   try {
-    const r = await fetch(qrisUrl()); const b = await r.blob(); const u = URL.createObjectURL(b);
+    const r = await fetch(QRIS_DIN ? QRIS_DIN.gambar : qrisUrl()); const b = await r.blob(); const u = URL.createObjectURL(b);
     const a = document.createElement('a'); a.href = u; a.download = nama; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(u), 5000); toast('QRIS tersimpan di unduhan/galeri');
   } catch { window.open(qrisUrl(), '_blank'); }
