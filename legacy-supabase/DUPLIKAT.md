@@ -21,7 +21,7 @@ Develop Program (MIZAN&NORMAN)
    - `SUPABASE_URL` dan `SUPABASE_ANON_KEY` → milik project baru (Project Settings → API, pakai publishable/anon key).
    - `DEMO_MODE = false`.
    - Cari `@dinimenganti.com` (login pakai ID) → ganti domain bila perlu.
-   - Cari `bit.ly/warungdini` → ganti link pendek toko baru (atau isi dari Admin → Pengaturan).
+   - Link toko di pesan WA otomatis memakai alamat web; link pendek opsional diisi dari Admin → Pengaturan.
 3. **Ganti aset:** `qris.jpg`, `logo.jpg`, `banner-bg.jpg`, `icons/` (192/512/maskable), nama di `manifest.json`.
 4. **Hapus** `.well-known/assetlinks.json` (punya APK lama) — buat baru lewat PWABuilder bila ingin APK.
 5. **Upload ke GitHub** (repo baru) → **Cloudflare Workers & Pages** → Import repo (tanpa build command, output `/`).

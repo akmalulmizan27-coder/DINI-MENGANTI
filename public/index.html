@@ -765,8 +765,9 @@ async function downloadQris(){
   } catch { window.open(qrisUrl(), '_blank'); }
 }
 
-// link toko untuk pesan WA: pakai link pendek (bit.ly) bila diisi di Pengaturan
-const linkToko = () => (String(S.settings.link_pendek||'').trim() || 'https://bit.ly/warungdini').replace(/\/$/,'');
+// link toko untuk pesan WA: alamat web ini, atau link pendek dari Pengaturan. Link bit.ly diabaikan karena sudah diblokir.
+const linkPendek = () => { const l = String(S.settings.link_pendek||'').trim(); return /bit\.ly/i.test(l) ? '' : l; };
+const linkToko = () => (linkPendek() || location.origin).replace(/\/$/,'');
 function toggleTarif(){ const on = localStorage.getItem('tarifTampil') !== '1'; localStorage.setItem('tarifTampil', on ? '1' : '0');
   $('#tarifCard').style.display = on ? '' : 'none'; $('#tarifTgl').textContent = `${on?'Sembunyikan':'Tampilkan'} tarif manual J&T`; if (on) $('#tarifCard').scrollIntoView({ behavior:'smooth' }); }
 /* ================= TUKAR POIN JADI POTONGAN HARGA ================= */
@@ -1468,7 +1469,7 @@ async function viewAdminPengaturan(){
   const s = S.settings;
   app.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>Pengaturan</h1><button type="button" class="btn g sm" id="tarifTgl" onclick="toggleTarif()">${localStorage.getItem('tarifTampil')==='1'?'Sembunyikan':'Tampilkan'} tarif manual J&T</button></div><div class="two"><div class="card"><h2 style="margin-top:0">Toko & pengirim (label J&T)</h2><form id="fs">
     <label>Nama toko</label><input name="nama_toko" value="${esc(s.nama_toko)}">
-    <label>Link pendek toko (untuk pesan WA)</label><input name="link_pendek" value="${esc(s.link_pendek||'')}" placeholder="kosong = https://bit.ly/warungdini">
+    <label>Link pendek toko (untuk pesan WA)</label><input name="link_pendek" value="${esc(linkPendek())}" placeholder="kosong = ${esc(location.origin)}">
     <label>Slogan banner beranda</label><input name="slogan" value="${esc(s.slogan||'Lengkap, murah, ramah.')}" maxlength="80" placeholder="mis. Lengkap, murah, ramah.">
     <label>No. WhatsApp toko (penerima pesanan)</label><input name="wa_toko" value="${esc(s.wa_toko)}" placeholder="628xxxx" inputmode="numeric" pattern="[0-9]*" oninput="this.value=this.value.replace(/[^0-9]/g,'')">
     <label>No. HP pengirim (di label)</label><input name="hp_toko" value="${esc(s.hp_toko)}" inputmode="numeric" pattern="[0-9]*" oninput="this.value=this.value.replace(/[^0-9]/g,'')">
